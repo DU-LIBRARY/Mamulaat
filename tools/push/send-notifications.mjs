@@ -90,7 +90,8 @@ async function pushToDevices(uid, msg) {
       if (e.statusCode === 404 || e.statusCode === 410) {
         stats.removed++;
         await s.ref.delete(); // unsubscribed, or the app was removed from the phone
-        console.log(`  removed a device of ${who(uid)}: its phone no longer accepts notifications (${e.statusCode})`);
+        const when = (t) => (t && typeof t.toDate === 'function' ? t.toDate().toISOString().slice(0, 16).replace('T', ' ') : 'never');
+        console.log(`  removed a device of ${who(uid)}: its phone no longer accepts notifications (${e.statusCode}); ${device(v.userAgent)}, added ${when(v.createdAt)}, refreshed ${when(v.lastSeen)}`);
       } else {
         stats.failed++;
         console.log(`::warning::push to ${uid}/${s.id} failed: ${e.statusCode || ''} ${e.body || e.message}`);
@@ -156,6 +157,28 @@ if (TEST === 'fajr-reminder') {
   console.log(`Fajr reminder test: reached ${reached.length} of ${reached.length + unreached.length} active student(s).`);
   if (unreached.length) console.log(`Not reached (notifications not turned on in the app): ${unreached.sort().join(', ')}`);
   console.log(`Sent ${stats.sent} push(es) to ${reached.length} student(s); removed ${stats.removed} expired device(s); ${stats.failed} failed.`);
+  process.exit(0);
+}
+
+// TEST=devices: list every active person's registered devices, to see why someone isn't getting
+// notifications. Reads only; sends and writes nothing.
+if (TEST === 'devices') {
+  const when = (t) => (t && typeof t.toDate === 'function' ? t.toDate().toISOString().slice(0, 16).replace('T', ' ') : 'never');
+  const people = [...byId].filter(([, d]) => d.status === 'active').sort(([, a], [, b]) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  for (const [uid, d] of people) {
+    const subs = (await db.collection(`users/${uid}/pushSubs`).get()).docs;
+    console.log(`${who(uid)} (${d.role}): ${subs.length} device(s); app last opened ${when(d.lastSeenAt)}`);
+    for (const s of subs) {
+      const v = s.data();
+      let host = '?';
+      try {
+        host = new URL(v.endpoint).host;
+      } catch {
+        /* not a URL */
+      }
+      console.log(`    ${device(v.userAgent)} · ${host} · added ${when(v.createdAt)} · refreshed ${when(v.lastSeen)} · ${String(v.userAgent ?? '').slice(0, 200)}`);
+    }
+  }
   process.exit(0);
 }
 

@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: 'Send a test instead (fajr = sample Fajr report to monitors; fajr-reminder = the 07:15 Fajr reminder to every student, listing who it cannot reach)'
+        description: 'Send a test instead (fajr = sample Fajr report to monitors; fajr-reminder = the 07:15 Fajr reminder to every student, listing who it cannot reach; devices = list everyone''s registered devices, sends nothing)'
         type: choice
-        options: [none, admins, all, fajr, fajr-reminder]
+        options: [none, admins, all, fajr, fajr-reminder, devices]
         default: none
       dry_run:
         description: 'Only log what would be sent'
