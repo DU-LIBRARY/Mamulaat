@@ -176,7 +176,7 @@ if (TEST === 'devices') {
       } catch {
         /* not a URL */
       }
-      console.log(`    ${device(v.userAgent)} · ${host} · added ${when(v.createdAt)} · refreshed ${when(v.lastSeen)} · ${String(v.userAgent ?? '').slice(0, 200)}`);
+      console.log(`    ${s.id.slice(0, 8)} · ${device(v.userAgent)} · ${host} · added ${when(v.createdAt)} · refreshed ${when(v.lastSeen)} · ${String(v.userAgent ?? '').slice(0, 200)}`);
     }
   }
   process.exit(0);
