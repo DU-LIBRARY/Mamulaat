@@ -9,6 +9,7 @@
 import { clientsClaim } from 'workbox-core';
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { refreshBadge } from './lib/badge';
 
 declare let self: ServiceWorkerGlobalScope;
 
@@ -47,6 +48,8 @@ self.addEventListener('push', (event) => {
       // An open app shows a toast as well (see onForegroundMessage in src/lib/messaging.ts).
       const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       open.forEach((c) => c.postMessage({ type: 'push', title, body }));
+      // Any push (a reminder, the morning Fajr one) also moves the icon badge on to the new day.
+      await refreshBadge();
       await self.registration.showNotification(title, {
         body,
         icon: new URL('icons/v3/icon-192.png', self.registration.scope).href,

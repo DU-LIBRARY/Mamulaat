@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import { onSnapshot } from 'firebase/firestore';
 import { auth, googleProvider } from '../firebase';
+import { clearBadge } from '../lib/badge';
 import { wipeDeviceData } from '../lib/sync';
 import { clearUnsynced } from '../lib/unsynced';
 import {
@@ -247,6 +248,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async signOut() {
       // Clear this account's offline copy from the device, then start the app fresh.
       await wipeDeviceData();
+      await clearBadge();
       if (user) clearUnsynced(user.uid);
       await fbSignOut(auth).catch(() => undefined);
       window.location.assign(import.meta.env.BASE_URL);

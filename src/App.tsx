@@ -24,7 +24,9 @@ import { classesCol, syncClassMamoolaat, syncFajrRoll, touchLastSeen, updateOwnP
 import { doc } from 'firebase/firestore';
 import { useDocData } from './hooks/useFirestore';
 import { checkLeftovers } from './lib/unsynced';
-import { isDayEditable } from './lib/dates';
+import { addDays, isDayEditable } from './lib/dates';
+import { setBadge } from './lib/badge';
+import { dayStats } from './lib/scoring';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { onForegroundMessage, refreshToken } from './lib/messaging';
 import { IconInbox, IconLog, IconPerson, IconSalah, IconWeek } from './components/icons';
@@ -40,6 +42,15 @@ function StudentRoutes() {
   const data = useMyData();
   const [toast, setToast] = useState<string | null>(null);
   const uid = profile!.id;
+
+  // Home Screen icon badge: how many of today's mamoolaat are still unmarked (see lib/badge.ts).
+  const todayStats = dayStats(today, data.logs.get(today), data.all);
+  const remaining = todayStats.scheduled - todayStats.logged;
+  const nextScheduled = dayStats(addDays(today, 1), undefined, data.all).scheduled;
+  useEffect(() => {
+    if (data.loading) return;
+    setBadge({ tz: settings.timezone, day: today, remaining, nextDay: addDays(today, 1), nextScheduled });
+  }, [data.loading, settings.timezone, today, remaining, nextScheduled]);
 
   useEffect(() => {
     // Per device: keeps this device's subscription alive if it has notifications on, and marks the
