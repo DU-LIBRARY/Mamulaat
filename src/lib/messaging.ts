@@ -104,8 +104,28 @@ async function saveSubscription(uid: string, sub: PushSubscription, force: boole
     localStorage.setItem(SUB_KEY, id);
     localStorage.setItem(SUB_SEEN_KEY, today);
     localStorage.setItem(SUB_UID_KEY, uid);
+    if (prev !== id || force) fire(dropOldCopies(uid, id));
   }
   return true;
+}
+
+const OLD_COPY_DAYS = 3;
+/**
+ * Removing Mamūlāt from an iPhone's Home Screen and adding it again gives it a new subscription, but
+ * Apple keeps accepting pushes for the old one and shows nothing, so the reminders look "sent" while
+ * this phone gets none. When this device saves a new subscription, drop this account's other records
+ * from the same browser and phone model that haven't been opened for a few days. (A second identical
+ * phone that is in use opens the app and saves itself again, see refreshToken.)
+ */
+async function dropOldCopies(uid: string, keep: string) {
+  const ua = navigator.userAgent.slice(0, 300);
+  const before = Date.now() - OLD_COPY_DAYS * 86_400_000;
+  const docs = (await getDocs(collection(db, 'users', uid, 'pushSubs'))).docs;
+  await Promise.all(
+    docs
+      .filter((d) => d.id !== keep && d.get('userAgent') === ua && (d.get('lastSeen')?.toMillis?.() ?? 0) < before)
+      .map((d) => deleteDoc(d.ref)),
+  );
 }
 
 /** Forget the token left behind by the old Firebase messaging setup on this device. */
