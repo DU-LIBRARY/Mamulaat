@@ -1,0 +1,44 @@
+# Sets one student's salah for one day on their behalf, e.g. when they forgot to log it
+# (tools/push/set-salah.mjs). Unlike the admin's screen it can give Takbir Ula and Qadha.
+# Run by hand only. Leave "confirm" empty first: it then only shows the student it found and
+# what would change. Type SET to save.
+name: Set a student's salah
+on:
+  workflow_dispatch:
+    inputs:
+      student:
+        description: "Student's name (or part of it), or their id"
+        required: true
+        type: string
+      day:
+        description: 'Day, as YYYY-MM-DD'
+        required: true
+        type: string
+      entries:
+        description: 'Fajr, Zuhr, Asr, Maghrib, Isha in order: takbir, jamaat, qadha or missed (t, j, q, m), or - to leave one as it is'
+        required: true
+        type: string
+      confirm:
+        description: 'Type SET to save. Leave empty to only preview the change'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund --omit=dev
+        working-directory: tools/push
+      - run: node tools/push/set-salah.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          STUDENT: ${{ github.event.inputs.student }}
+          DAY: ${{ github.event.inputs.day }}
+          ENTRIES: ${{ github.event.inputs.entries }}
+          CONFIRM: ${{ github.event.inputs.confirm }}
