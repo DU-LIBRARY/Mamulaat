@@ -9,6 +9,7 @@ Mamūlāt is an offline-first PWA for students to track their daily **mamoolaat*
 - **Admin cut-off (24 Nov 2026):** the admin sees students' logs, salah and Fajr roll from 24 November 2026 on only. Everything before it stays visible to the student, and to nobody else in the app. It's a fixed, one-time line in `firestore.rules` (`adminRecordsFrom`) and `src/lib/dates.ts` (`ADMIN_RECORDS_FROM`) and is never moved. Admin views count nothing before it (no "missed" days). The admin's own records aren't affected. It doesn't apply outside the app: the Firebase console, the service account and the backups still hold everything.
 - A student's name is typed at sign-up. After approval only the teacher can change it.
 - Signing out deletes the offline copy of the account's data from that phone or browser (it stays on the server). Deleting a student also removes their entries from class Fajr rolls and rosters. (Exception: a Fajr monitor, chosen by the admin on a class page and able to cover several classes, sees those students' Fajr status only.)
+- Place in the Quran: on a tilawat mamool a student can tap **Keep my place**, choose to count by quarters of a juz or by ruku‘, and say where they are. The row then shows what to read next and moves on each time it's marked done. **Read something else** ticks the day without moving the place, and **Change** sets it by hand. See §8.
 - Salah tab: each of the five prayers marked Takbir / Jamaat / Qadha / Missed, stored in `users/{uid}/salah/{day}`.
 - Fajr roll: each student's Fajr status is also written to `classes/{classId}/fajrRoll/{day}` (own key only, must match their salah record). A class's Fajr monitor (any active student; one person can cover several classes) sees who missed, prayed qadha or hasn't logged, and the Notifications job pushes each monitor one summary each morning, with a line per class, at **Settings → Fajr report time**. It also keeps `classes/{classId}/meta/roster` (names of active students) current.
 - Weekend salah representative: on a class page, the admin or a limited admin can choose any active student (from any class; one person can cover several classes) as its weekend salah representative. Under Salah → Weekend salah they see the class's Saturday and Sunday salah on one sheet (laid out like the admin's weekly register, with class totals), ready to screenshot and send on. The rules let them fetch only Saturday and Sunday salah docs of active students in the classes they look after, one day at a time; they lose access as soon as they are deactivated or replaced. Their name is kept in `classes/{classId}/meta/weekendRep`.
@@ -21,7 +22,8 @@ Mamūlāt is an offline-first PWA for students to track their daily **mamoolaat*
 src/                 React app (student + admin UIs)
   sw.ts              the ONE service worker: Workbox precache + Web Push notifications
   firebase.ts        Firebase init (env-var config, offline cache, emulators)
-  lib/               dates (timezone/Hijri), scoring, reports, db writes, messaging, sync indicator
+  lib/               dates (timezone/Hijri), scoring, reports, db writes, messaging, sync indicator,
+                     quran (places: quarters and ruku‘)
 firestore.rules      security rules (all access control)
 tests/rules/         rules tests (Emulator Suite)
 tests/unit/          date/scoring/report tests
@@ -292,8 +294,8 @@ Drive's copies pile up weekly (a few MB each); delete old ones whenever you like
 | Path | Contents |
 |---|---|
 | `users/{uid}` | name, email, photoURL (from Google only), `role` (`student`\|`admin`, extensible), `status` (`pending`\|`active`\|`inactive`\|`rejected`), classId, reminderEnabled, reminderTime, onboarded |
-| `users/{uid}/mamoolaat/{id}` | name, target, unit, active, order, createdBy, createdDate, removedDate, updatedBy, updatedAt |
-| `users/{uid}/logs/{YYYY-MM-DD}` | `{ date, entries: { [mamoolId]: { status: done\|partial\|missed, amount, target } }, updatedAt }` |
+| `users/{uid}/mamoolaat/{id}` | name, target, unit, active, order, createdBy, createdDate, removedDate, updatedBy, updatedAt, optional `tracker: { by: quarter\|ruku, pos, step }` |
+| `users/{uid}/logs/{YYYY-MM-DD}` | `{ date, entries: { [mamoolId]: { status: done\|partial\|missed, amount, target, q? } }, updatedAt }` (`q: { by, from, n }` notes what was read on a tracked Quran mamool) |
 | `users/{uid}/comments/{id}` | text, authorId, authorName, createdAt, readAt |
 | `users/{uid}/changes/{id}` | record of admin edits to the student's mamoolaat (who/when/before/after, seenAt) |
 | `users/{uid}/fcmTokens/{token}` | createdAt, lastSeen, userAgent |
@@ -316,6 +318,8 @@ Drive's copies pile up weekly (a few MB each); delete old ones whenever you like
 **Class mamoolaat.** Admin → Classes → *Mamoolaat* sets a class's list (it can be set on an empty class too). It applies to the whole class straight away and to anyone who joins later (approved into it or moved there). Each class mamool on a student's list is marked with `fromClass`; when a student moves class, the old class's ones are removed (soft, so history stays) and the new class's are added. Mamoolaat a student added themselves are never touched, and if they already have one with the same name the class one isn't added twice. A student can edit their copy of a class mamool (e.g. a higher target, or a longer version): the class's version is kept in `classItem`, and once theirs differs from it, changes to the class list no longer overwrite it (it is still removed if they leave the class, or it's taken off the class list). They can also remove one (e.g. if it clashes with their own); it then stays removed while they are in that class (marked `optedOut`), and they can restore it. A limited admin can change the list too: each student's app applies it when it next opens (the student's app always brings its class mamoolaat in step, which also covers changes made while offline).
 
 **The admin's own mamool.** The admin's landing page (**Mine**, `/admin`) is their own mamool: today's checklist at the top to mark it, and a small **Add / edit** tab underneath to add, edit, reorder or remove items. It's stored under the admin's own `users/{uid}` like a student's. The admin's own log writes carry their `editedBy` stamp (the rules require it for every admin log write) and are not audited. The class overview moved to **Overview** (`/admin/overview`).
+
+**Place in the Quran.** A mamool may carry a `tracker`: `by` is `quarter` (each juz in four, 120 in all) or `ruku` (the 558 ruku‘ of the Indo-Pak mushaf, named by surah), `pos` is how many have been read counting from the start of the Quran (so it is the next one to read; it isn't wrapped at a khatm, it just carries on from Al-Fatihah), and `step` is how many are read on a day it's done. Marking the day done saves the entry with `q` (what was read) and adds to `pos` in the same batch, so the tick and the place can't part ways; clearing the entry, or Undo, takes it back. Partly done moves by the whole units covered. The place belongs to whoever recites: only the owner sets it, and the teacher's edits to a student's day never move it (the teacher does see it, and what was read each day). Nothing about it enters the percentages. The ruku‘ table is in `src/lib/quran.ts`; ruku‘ are numbered within their surah because several juz begin part-way through one.
 
 **Exports.** Week CSV, Month CSV and a print-friendly page are on Overview (whole madrassah), each class's week view, and each student's Weekly tab.
 

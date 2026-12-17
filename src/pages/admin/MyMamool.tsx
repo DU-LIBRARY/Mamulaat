@@ -10,7 +10,8 @@ import { Cta, Disclosure, Hero, Rows } from '../../components/quiet';
 import { useUndo } from '../../components/Undo';
 import { currentStreak, dayStats, entryFraction, pct, periodCompletion, scheduledFor } from '../../lib/scoring';
 import { formatGregorian, formatHijri, weekDays, weekStartOf } from '../../lib/dates';
-import { saveEntry } from '../../lib/db';
+import { logEntries, undoOf } from '../../lib/db';
+import { withPlace } from '../../lib/quran';
 
 /**
  * The admin's landing page: their own mamool, laid out like the student's Today —
@@ -41,9 +42,10 @@ export function MyMamool() {
   const next = todays.find((m) => !todayLog?.entries?.[m.id]) ?? todays.find((m) => todayLog?.entries?.[m.id]?.status === 'partial');
   const markNextDone = () => {
     if (!next) return;
-    const prev = todayLog?.entries?.[next.id] ?? null;
-    saveEntry(profile.id, today, next.id, { status: 'done', amount: next.target, target: next.target }, actor);
-    undo.undoable(`Marked “${next.name}” done`, () => saveEntry(profile.id, today, next.id, prev, actor));
+    const was = todayLog?.entries?.[next.id];
+    const changes = [{ m: next, was, next: withPlace(next, was, { status: 'done' as const, amount: next.target, target: next.target }) }];
+    logEntries(profile.id, today, changes, actor);
+    undo.undoable(`Marked “${next.name}” done`, () => logEntries(profile.id, today, undoOf(changes), actor));
   };
 
   return (

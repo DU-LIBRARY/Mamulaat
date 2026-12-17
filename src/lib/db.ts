@@ -5,6 +5,7 @@ import {
   FieldPath,
   getDoc,
   getDocs,
+  increment,
   orderBy,
   query,
   serverTimestamp,
@@ -16,13 +17,14 @@ import {
   type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import type { AppSettings, ClassDoc, DayLog, LogEntry, Mamool, SalahDay, SalahName, SalahStatus, TemplateItem, UserProfile } from '../types';
+import type { AppSettings, ClassDoc, DayLog, LogEntry, Mamool, QuranTracker, SalahDay, SalahName, SalahStatus, TemplateItem, UserProfile } from '../types';
 import { addDays, ADMIN_RECORDS_FROM, adminView, DEFAULT_TIMEZONE, utcOffsetMinutes } from './dates';
 import { fire, track } from './sync';
 import { noteWrite } from './unsynced';
 import { sameMamoolName } from './names';
 import { planClassMamoolaat } from './classMamool';
 import { rollStatusOf } from './salah';
+import { moved, placeDelta, withPlace } from './quran';
 
 export { sameMamoolName };
 
@@ -158,42 +160,42 @@ function fireOwn(uid: string, kind: 'logs' | 'salah', day: string, ids: Record<s
   fire(p);
 }
 
-export function saveEntry(uid: string, day: string, mamoolId: string, entry: LogEntry | null, self?: Actor) {
-  fireOwn(
-    uid,
-    'logs',
-    day,
-    { [mamoolId]: entry },
-    setDoc(
-      logRef(uid, day),
-      {
-        date: day,
-        entries: { [mamoolId]: entry ?? deleteField() },
-        updatedAt: serverTimestamp(),
-        ...stamp(self),
-      },
-      { merge: true },
-    ),
-    self,
-  );
-}
-
-export function saveEntries(uid: string, day: string, entries: Record<string, LogEntry>, self?: Actor) {
-  fireOwn(uid, 'logs', day, entries, setDoc(logRef(uid, day), { date: day, entries, updatedAt: serverTimestamp(), ...stamp(self) }, { merge: true }), self);
+/** One mamool's entry for a day going from `was` (what the day holds now) to `next` (null clears it). */
+export interface EntryChange {
+  m: Pick<Mamool, 'id' | 'tracker'>;
+  was: LogEntry | undefined;
+  next: LogEntry | null;
 }
 
 /**
- * Put a day's entries back to exactly `prev` for the given mamoolaat (used by Undo):
- * entries that did not exist before are removed again.
+ * Save a student's own entries for a day (or the admin's own, with `self`). A mamool that keeps
+ * a place in the Quran is moved on (or back) by what the entry says was read, in the same write,
+ * so the tick and the place can't part ways. Each `next` is saved as given: see withPlace().
  */
-export function restoreEntries(uid: string, day: string, prev: Record<string, LogEntry | undefined>, self?: Actor) {
+export function logEntries(uid: string, day: string, changes: EntryChange[], self?: Actor) {
+  if (!changes.length) return;
   const entries: Record<string, unknown> = {};
   const ids: Record<string, unknown> = {};
-  for (const [id, e] of Object.entries(prev)) {
-    entries[id] = e ?? deleteField();
-    ids[id] = e ?? null;
+  const batch = writeBatch(db);
+  for (const { m, was, next } of changes) {
+    // merge keeps fields that aren't named, so a place that no longer applies is removed by name
+    entries[m.id] = next ? { ...next, q: next.q ?? deleteField() } : deleteField();
+    ids[m.id] = next;
+    const delta = placeDelta(m, was, next);
+    if (delta) batch.update(doc(mamoolaatCol(uid), m.id), { 'tracker.pos': increment(delta), updatedBy: uid, updatedAt: serverTimestamp() });
   }
-  fireOwn(uid, 'logs', day, ids, setDoc(logRef(uid, day), { date: day, entries, updatedAt: serverTimestamp(), ...stamp(self) }, { merge: true }), self);
+  batch.set(logRef(uid, day), { date: day, entries, updatedAt: serverTimestamp(), ...stamp(self) }, { merge: true });
+  fireOwn(uid, 'logs', day, ids, batch.commit(), self);
+}
+
+/** The changes that put a day back as it was before `changes` were saved (for Undo). */
+export function undoOf(changes: EntryChange[]): EntryChange[] {
+  return changes.map(({ m, was, next }) => ({ m: moved(m, placeDelta(m, was, next)), was: next ?? undefined, next: was ?? null }));
+}
+
+/** Marking these (so far unlogged) mamoolaat done, each one's place in the Quran moving on. */
+export function doneChanges(mamoolaat: Mamool[]): EntryChange[] {
+  return mamoolaat.map((m) => ({ m, was: undefined, next: withPlace(m, undefined, { status: 'done', amount: m.target, target: m.target }) }));
 }
 
 /** Admin edits one entry of any student's log for ANY day. The log is stamped with who edited it, and audited. */
@@ -203,14 +205,15 @@ export function adminSaveEntry(uid: string, day: string, mamool: Pick<Mamool, 'i
     logRef(uid, day),
     {
       date: day,
-      entries: { [mamool.id]: entry ?? deleteField() },
+      // the student's place in the Quran is theirs to keep: a note of what was read doesn't survive the teacher's edit
+      entries: { [mamool.id]: entry ? { status: entry.status, amount: entry.amount, target: entry.target, q: deleteField() } : deleteField() },
       updatedAt: serverTimestamp(),
       editedBy: actor.uid,
       editedByName: actor.name.slice(0, 200),
     },
     { merge: true },
   );
-  addAudit(batch, actor, 'log.edit', { studentId: uid, day, mamoolId: mamool.id, mamoolName: mamool.name, entry });
+  addAudit(batch, actor, 'log.edit', { studentId: uid, day, mamoolId: mamool.id, mamoolName: mamool.name, entry: entry ? { status: entry.status, amount: entry.amount, target: entry.target } : null });
   fire(batch.commit());
 }
 
@@ -447,6 +450,12 @@ export function restoreMamool(uid: string, m: Mamool, today: string, actor: Acto
   });
   if (actor.uid !== uid) recordChange(batch, uid, actor, 'added', m.id, m.name, null, { name: m.name, target: m.target, unit: m.unit });
   fire(batch.commit());
+}
+
+/** Start, change or (with null) stop keeping a place in the Quran for a mamool. Only its owner does this. */
+export function setTracker(uid: string, mamoolId: string, tracker: QuranTracker | null) {
+  const t = tracker && { by: tracker.by, pos: Math.max(0, Math.trunc(tracker.pos)), step: Math.max(1, Math.trunc(tracker.step)) };
+  fire(updateDoc(doc(mamoolaatCol(uid), mamoolId), { tracker: t, updatedBy: uid, updatedAt: serverTimestamp() }));
 }
 
 export function reorderMamoolaat(uid: string, ordered: Mamool[], actor: Actor) {
