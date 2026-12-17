@@ -7,6 +7,8 @@ import { EmptyState } from './ui';
 import { useDialog } from './Dialog';
 import { IconPlus } from './icons';
 import { useUndo } from './Undo';
+import { looksLikeQuran, rangeLabel, trackerOf } from '../lib/quran';
+import { QuranPlaceSheet } from './QuranPlace';
 
 export const SUGGESTIONS: Array<{ name: string; target: number; unit: string }> = [
   { name: 'Quran tilawat', target: 1, unit: 'juz' },
@@ -83,6 +85,7 @@ export function MamoolForm({
 
 export function MamoolEditor({ uid, all, today, actor, showSuggestions = false }: { uid: string; all: Mamool[]; today: string; actor: Actor; showSuggestions?: boolean }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [placing, setPlacing] = useState<string | null>(null);
   const { confirm } = useDialog();
   const undo = useUndo();
   const byAdmin = actor.uid !== uid;
@@ -118,6 +121,7 @@ export function MamoolEditor({ uid, all, today, actor, showSuggestions = false }
                   }}
                 />
               ) : (
+                <>
                 <div className="flex items-center gap-2">
                   <div className="flex flex-col">
                     <button className="btn-ghost min-h-11 px-2.5 py-0" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move ${m.name} up`}>
@@ -155,11 +159,29 @@ export function MamoolEditor({ uid, all, today, actor, showSuggestions = false }
                     Remove
                   </button>
                 </div>
+                <div className="pl-10">
+                    {(() => {
+                      const t = trackerOf(m);
+                      const text = t ? `Next: ${rangeLabel(t.by, t.pos, t.step)}` : null;
+                      // a place in the Quran belongs to whoever recites it: the teacher only sees it
+                      if (byAdmin) return text && <div className="num mt-0.5 text-sm text-slate-600">{text}</div>;
+                      if (!t && !looksLikeQuran(m)) return null;
+                      return (
+                        <button type="button" className="num -ml-1 inline-flex min-h-11 flex-wrap items-center gap-x-1.5 rounded-md px-1 text-left text-sm text-brand-700 hover:text-brand-900" onClick={() => setPlacing(m.id)}>
+                          {text ?? 'Keep my place in the Quran'}
+                          {text && <span className="text-xs text-slate-500 underline underline-offset-2">Change</span>}
+                        </button>
+                      );
+                    })()}
+                </div>
+                </>
               )}
             </li>
           ))}
         </ul>
       )}
+
+      <QuranPlaceSheet uid={uid} mamool={all.find((m) => m.id === placing) ?? null} onClose={() => setPlacing(null)} />
 
       <div className="card">
         <h2 className="section-title">Add a mamool</h2>

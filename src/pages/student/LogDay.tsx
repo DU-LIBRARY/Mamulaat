@@ -14,8 +14,8 @@ import { Cta, Sheet } from '../../components/quiet';
 import { useUndo } from '../../components/Undo';
 import { MamoolForm } from '../../components/MamoolEditor';
 import { useDocData } from '../../hooks/useFirestore';
-import { addMamool, nudgeRef, restoreEntries, saveEntries } from '../../lib/db';
-import type { LogEntry, Nudge } from '../../types';
+import { addMamool, doneChanges, logEntries, nudgeRef, undoOf } from '../../lib/db';
+import type { Nudge } from '../../types';
 import { isDayEditable, isValidYmd, lastEditableDay } from '../../lib/dates';
 import { DayChips } from '../../components/DayChips';
 import { dayStats, scheduledFor } from '../../lib/scoring';
@@ -40,14 +40,9 @@ export function LogDay() {
   // Fill in only what's still empty; anything already marked (done, partly, missed) is kept.
   const remaining = mams.filter((m) => !logs.get(day)?.entries?.[m.id]);
   const markRest = () => {
-    const next: Record<string, LogEntry> = {};
-    const prev: Record<string, LogEntry | undefined> = {};
-    for (const m of remaining) {
-      next[m.id] = { status: 'done', amount: m.target, target: m.target };
-      prev[m.id] = undefined;
-    }
-    saveEntries(profile.id, day, next);
-    undo.undoable(`Marked ${remaining.length} done`, () => restoreEntries(profile.id, day, prev));
+    const changes = doneChanges(remaining);
+    logEntries(profile.id, day, changes);
+    undo.undoable(`Marked ${remaining.length} done`, () => logEntries(profile.id, day, undoOf(changes)));
   };
 
   return (

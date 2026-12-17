@@ -18,6 +18,7 @@ import {
   FieldPath,
   getDoc,
   getDocs,
+  increment,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -334,6 +335,48 @@ describe('pending and inactive users', () => {
       else await assertFails(updateDoc(doc(f, `users/${uid}`), { name: 'Updated name' }));
     });
   }
+});
+
+describe('a place in the Quran on a mamool', () => {
+  const touch = (uid: string) => ({ updatedBy: uid, updatedAt: serverTimestamp() });
+  it('a student keeps, moves and drops their own place; only a well-formed one is accepted', async () => {
+    const f = db(A);
+    const ref = doc(f, `users/${A}/mamoolaat/m1`);
+    await assertSucceeds(updateDoc(ref, { tracker: { by: 'quarter', pos: 9, step: 1 }, ...touch(A) }));
+    await assertSucceeds(updateDoc(ref, { tracker: { by: 'ruku', pos: 557, step: 2 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'page', pos: 0, step: 1 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'quarter', pos: -1, step: 1 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'quarter', pos: 1.5, step: 1 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'quarter', pos: 0, step: 0 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'quarter', pos: 0 }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: { by: 'quarter', pos: 0, step: 1, extra: true }, ...touch(A) }));
+    await assertFails(updateDoc(ref, { tracker: 'juz 3', ...touch(A) }));
+    await assertSucceeds(updateDoc(ref, { tracker: null, ...touch(A) }));
+    await assertFails(updateDoc(doc(f, `users/${B}/mamoolaat/m1`), { tracker: { by: 'quarter', pos: 0, step: 1 }, ...touch(A) }));
+  });
+
+  it('ticking the day and moving the place go through together, as the app writes them', async () => {
+    const f = db(A);
+    const ref = doc(f, `users/${A}/mamoolaat/m1`);
+    await updateDoc(ref, { tracker: { by: 'quarter', pos: 9, step: 1 }, ...touch(A) });
+    const tick = (day: string, delta: number, entry: unknown) => {
+      const b = writeBatch(f);
+      b.update(ref, { 'tracker.pos': increment(delta), ...touch(A) });
+      b.set(doc(f, `users/${A}/logs/${day}`), { date: day, entries: { m1: entry }, updatedAt: serverTimestamp(), editedBy: deleteField(), editedByName: deleteField() }, { merge: true });
+      return b.commit();
+    };
+    await assertSucceeds(tick(today, 1, { status: 'done', amount: 1, target: 1, q: { by: 'quarter', from: 9, n: 1 } }));
+    await assertSucceeds(tick(today, -1, deleteField()));
+    // below the start is refused, and so is the tick that came with it
+    await assertFails(tick(today, -10, { status: 'done', amount: 1, target: 1, q: deleteField() }));
+    // a locked day is refused, and the place stays where it was
+    await assertFails(tick(daysAgo(30), 1, { status: 'done', amount: 1, target: 1, q: { by: 'quarter', from: 9, n: 1 } }));
+    let pos = -1;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      pos = (await getDoc(doc(ctx.firestore(), `users/${A}/mamoolaat/m1`))).data()?.tracker?.pos;
+    });
+    if (pos !== 9) throw new Error(`place should still be 9, got ${pos}`);
+  });
 });
 
 describe('class mamoolaat', () => {

@@ -3,7 +3,9 @@ import { cva } from 'class-variance-authority';
 import { AnimatePresence, motion } from 'motion/react';
 import { expand, fade, snap } from '../lib/motion';
 import { cn } from '../lib/cn';
-import { adminSaveEntry, restoreEntries, saveEntries, saveEntry, type Actor } from '../lib/db';
+import { adminSaveEntry, doneChanges, logEntries, undoOf, type Actor } from '../lib/db';
+import { looksLikeQuran, rangeLabel, trackerOf, withPlace } from '../lib/quran';
+import { QuranPlaceSheet } from './QuranPlace';
 import type { DayLog, EntryStatus, LogEntry, Mamool } from '../types';
 import { entryFraction } from '../lib/scoring';
 import { IconCheck, IconHalf, IconX } from './icons';
@@ -177,6 +179,27 @@ function CountSlider({ m, value, disabled, onCommit }: { m: Mamool; value: numbe
   );
 }
 
+/** How a row's change is saved, when it isn't simply "the entry is now this". */
+interface How {
+  /** What the day holds for this mamool right now, when the row can't know (an Undo, later). null = nothing. */
+  was?: LogEntry | null;
+  /** Save the entry as given, with its own note of what was read. */
+  exact?: boolean;
+  /** Something else was read: tick it without moving the place in the Quran. */
+  keepPlace?: boolean;
+}
+
+/** The mamool's place in the Quran: a button for its owner, plain text for anyone else. */
+function NextUp({ text, onPlace }: { text: string; onPlace?: () => void }) {
+  if (!onPlace) return <div className="num mt-0.5 text-sm text-slate-600">{text}</div>;
+  return (
+    <button type="button" onClick={onPlace} className="num -ml-1 inline-flex min-h-11 flex-wrap items-center gap-x-1.5 rounded-md px-1 text-left text-sm text-brand-700 hover:text-brand-900" aria-label={`${text}. Change my place`}>
+      {text}
+      <span className="text-xs text-slate-500 underline underline-offset-2">Change</span>
+    </button>
+  );
+}
+
 function MamoolRow({
   m,
   entry,
@@ -184,15 +207,23 @@ function MamoolRow({
   showPercent,
   compact,
   onChange,
+  onPlace,
 }: {
   m: Mamool;
   entry: LogEntry | undefined;
   editable: boolean;
   showPercent: boolean;
   compact?: boolean;
-  onChange: (e: LogEntry | null) => void;
+  onChange: (e: LogEntry | null, how?: How) => void;
+  /** Open the "my place in the Quran" sheet for this mamool (only its owner gets this). */
+  onPlace?: () => void;
 }) {
   const undo = useUndo();
+  const t = trackerOf(m);
+  const read = entry?.q ? rangeLabel(entry.q.by, entry.q.from, entry.q.n) : null;
+  const nextUp = t ? `Next: ${rangeLabel(t.by, t.pos, t.step)}` : null;
+  /** Put an entry back exactly as it was (its note of what was read included). */
+  const putBack = (prev: LogEntry) => onChange(prev, { was: null, exact: true });
   const amountId = useId();
   const [editingPartial, setEditingPartial] = useState(false);
   const [amount, setAmount] = useState<string>(entry?.status === 'partial' ? String(entry.amount) : '');
@@ -211,7 +242,7 @@ function MamoolRow({
       // tap again to clear (with Undo, since a mis-tap is easy on a phone)
       const prev = entry;
       onChange(null);
-      if (prev) undo.undoable(`Cleared “${m.name}”`, () => onChange(prev));
+      if (prev) undo.undoable(`Cleared “${m.name}”`, () => putBack(prev));
     } else onChange({ status: s, amount: s === 'done' ? m.target : 0, target: m.target });
   };
 
@@ -223,7 +254,7 @@ function MamoolRow({
     if (n >= m.target) onChange({ status: 'done', amount: m.target, target: m.target });
     else if (n <= 0) {
       onChange(null);
-      if (prev) undo.undoable(`Cleared “${m.name}”`, () => onChange(prev));
+      if (prev) undo.undoable(`Cleared “${m.name}”`, () => putBack(prev));
     } else onChange({ status: 'partial', amount: n, target: m.target });
   };
   const count = entry ? (entry.status === 'done' ? m.target : entry.amount) : 0;
@@ -252,7 +283,9 @@ function MamoolRow({
               ) : (
                 targetLabel(m)
               )}
+              {read && <> · {read}</>}
             </div>
+            {nextUp && <NextUp text={nextUp} onPlace={onPlace} />}
           </div>
           <span className="sr-only" aria-live="polite">
             {m.name}: {statusText(entry, m)}
@@ -321,14 +354,16 @@ function MamoolRow({
             {status === 'partial' && entry ? (
               <>
                 <span className="font-medium text-amber-800">{fmt(entry.amount)}</span> of {targetLabel(m)}
+                {read && <> · {read}</>}
               </>
             ) : status === 'done' ? (
-              <span className="text-brand-700">Done · {targetLabel(m)}</span>
+              <span className="text-brand-700">Done · {read ?? (t ? 'something else read' : targetLabel(m))}</span>
             ) : (
               targetLabel(m)
             )}
             {showPercent && entry && <span className="ml-2 font-medium">· {Math.round(f * 100)}%</span>}
           </div>
+          {nextUp && <NextUp text={nextUp} onPlace={onPlace} />}
           <AnimatePresence initial={false}>
           {status !== 'done' && (
           <motion.div
@@ -336,10 +371,29 @@ function MamoolRow({
             className="overflow-hidden"
             {...expand}
           >
-          <div className="flex flex-wrap items-center gap-4 pt-1">
+          <div className="flex flex-wrap items-center gap-x-4 pt-1">
             {(['partial', 'missed'] as EntryStatus[]).map((s) => (
               <StatusButton key={s} s={s} on={status === s} layout="text" disabled={!editable} onClick={() => set(s)} icon={STATUS[s].icon} label={STATUS[s].label} />
             ))}
+            {editable && onPlace && t && (
+              <button
+                type="button"
+                className="-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-[13px] text-slate-500 hover:text-slate-800"
+                title="Tick it done without moving your place"
+                onClick={() => {
+                  setEditingPartial(false);
+                  onChange({ status: 'done', amount: m.target, target: m.target }, { keepPlace: true });
+                }}
+              >
+                <IconCheck size={16} />
+                Read something else
+              </button>
+            )}
+            {editable && onPlace && !t && looksLikeQuran(m) && (
+              <button type="button" className="inline-flex min-h-11 items-center rounded-md px-1 text-[13px] text-brand-700 hover:text-brand-900" onClick={onPlace}>
+                Keep my place
+              </button>
+            )}
           </div>
           </motion.div>
           )}
@@ -408,17 +462,20 @@ export function Checklist({
   hideMarkRest?: boolean;
 }) {
   const undo = useUndo();
+  const [placing, setPlacing] = useState<string | null>(null);
   const remaining = mamoolaat.filter((m) => !log?.entries?.[m.id]);
   const markRest = () => {
-    const prev: Record<string, LogEntry | undefined> = {};
-    const next: Record<string, LogEntry> = {};
-    for (const m of remaining) {
-      prev[m.id] = undefined;
-      next[m.id] = { status: 'done', amount: m.target, target: m.target };
-    }
-    saveEntries(uid, day, next, self);
-    undo.undoable(`Marked ${remaining.length} done`, () => restoreEntries(uid, day, prev, self));
+    const changes = doneChanges(remaining);
+    logEntries(uid, day, changes, self);
+    undo.undoable(`Marked ${remaining.length} done`, () => logEntries(uid, day, undoOf(changes), self));
   };
+  const change = (m: Mamool, e: LogEntry | null, how: How = {}) => {
+    if (asAdmin) return adminSaveEntry(uid, day, m, e, asAdmin);
+    const was = how.was === undefined ? log?.entries?.[m.id] : (how.was ?? undefined);
+    logEntries(uid, day, [{ m, was, next: how.exact ? e : withPlace(m, was, e, how.keepPlace) }], self);
+  };
+  /** Only the owner keeps a place, and only on their own mamoolaat (not the app's Friday ones). */
+  const canPlace = (m: Mamool) => !asAdmin && m.createdBy !== 'app';
   return (
     <div className="flex flex-col gap-2">
       {editable && !asAdmin && !hideMarkRest && remaining.length > 0 && (
@@ -440,10 +497,12 @@ export function Checklist({
             editable={editable}
             showPercent={!!asAdmin}
             compact={compact}
-            onChange={(e) => (asAdmin ? adminSaveEntry(uid, day, m, e, asAdmin) : saveEntry(uid, day, m.id, e, self))}
+            onChange={(e, how) => change(m, e, how)}
+            onPlace={canPlace(m) ? () => setPlacing(m.id) : undefined}
           />
         ))}
       </ul>
+      <QuranPlaceSheet uid={uid} mamool={mamoolaat.find((m) => m.id === placing) ?? null} onClose={() => setPlacing(null)} />
     </div>
   );
 }

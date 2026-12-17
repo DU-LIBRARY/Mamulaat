@@ -87,6 +87,19 @@ export interface Mamool {
   classItem?: { name: string; target: number; unit: string } | null;
   /** The student removed this class mamool (e.g. it clashed with their own): the class leaves it removed. */
   optedOut?: boolean | null;
+  /** For Quran recitation read in order: the student's place, moved on as they tick it off. */
+  tracker?: QuranTracker | null;
+}
+
+/** Counting by quarters of a juz (120) or by ruku' (558). */
+export type TrackBy = 'quarter' | 'ruku';
+
+export interface QuranTracker {
+  by: TrackBy;
+  /** Units read so far, counted from the start of the Quran: the next one to read. Not wrapped at a khatm. */
+  pos: number;
+  /** Units read on a day the mamool is done. */
+  step: number;
 }
 
 export type EntryStatus = 'done' | 'partial' | 'missed';
@@ -96,6 +109,8 @@ export interface LogEntry {
   amount: number;
   /** Target at the time of logging, so later target changes don't rewrite history. */
   target: number;
+  /** On a tracked Quran mamool: what was read (`n` units from place `from`). */
+  q?: { by: TrackBy; from: number; n: number };
 }
 
 export interface DayLog {

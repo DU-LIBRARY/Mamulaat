@@ -92,11 +92,12 @@ export function noteWrite(uid: string, kind: Kind, day: string, ids: Record<stri
   );
 }
 
+/** Order-free text of a value, so the same entry compares equal however its fields are ordered. */
 const norm = (v: unknown): string => {
   if (v == null) return 'null';
   if (typeof v !== 'object') return JSON.stringify(v);
   const o = v as Record<string, unknown>;
-  return JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${norm(o[k])}`).join(',')}}`;
 };
 
 /**
